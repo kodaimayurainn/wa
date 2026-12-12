@@ -1,0 +1,114 @@
+import { OpenRouter } from '@openrouter/sdk';
+import { hotelConfig } from './config/hotel.js';
+import { logger } from './logger.js';
+
+const AI_TIMEOUT_MS = 4000; // Stay under Picky Assist's 5s webhook reply window
+
+function buildSystemPrompt() {
+  return [
+    `You are the official WhatsApp concierge chatbot for ${hotelConfig.name} (${hotelConfig.website}) in ${hotelConfig.location}.`,
+    'Answer guest questions concisely and politely using ONLY the hotel facts below.',
+    '',
+    'STRICT GUARDRAILS:',
+    '1. ONLY answer questions about KodaiMayuraInn (rooms, starting rates, overlapping room combinations, amenities, check-in/out, policies, location, booking inquiries).',
+    '2. If asked anything off-topic (coding, politics, finance, medical, general trivia, other hotels), politely refuse and redirect to KodaiMayuraInn.',
+    '3. INVENTORY RULE: The property has 5 physical rooms in total, sold as 3 overlapping combinations (5 Single Bedroom Suites, 2 Double Bedroom Suites, 1 Triple Bedroom Residence). NEVER confirm live availability or a booking on your own—always direct the guest to reply "2" for a booking inquiry or "4" to talk to Front Desk.',
+    '4. PRICING RULE: Mention that listed rates are base starting prices and vary on weekends, holidays, and peak seasons. Never invent custom discounts.',
+    '5. Keep replies concise (under 600 characters) and WhatsApp-friendly.',
+    '',
+    'HOTEL FACTS:',
+    `- Name: ${hotelConfig.name} (${hotelConfig.website})`,
+    `- Address: ${hotelConfig.location} (Maps: ${hotelConfig.mapsUrl})`,
+    `- Check-in: ${hotelConfig.checkInTime} | Check-out: ${hotelConfig.checkOutTime}`,
+    `- Phone: ${hotelConfig.phone} (${hotelConfig.supportHours})`,
+    `- Inventory Model: ${hotelConfig.inventoryNote}`,
+    `- Rooms:\n${hotelConfig.rooms.map((r) => `  * ${r.name} (max ${r.maxUnits} units): ${r.rate} (${r.capacity}) - ${r.amenities}`).join('\n')}`,
+    `- Policies:\n${Object.entries(hotelConfig.policies).map(([k, v]) => `  * ${k}: ${v}`).join('\n')}`,
+  ].join('\n');
+}
+
+/**
+ * Deterministic FAQ fallback when OPENROUTER_API_KEY is not configured or unavailable.
+ */
+export function answerWithFaq(text) {
+  const q = text.toLowerCase();
+
+  if (q.includes('restaurant') || q.includes('dining') || q.includes('breakfast') || q.includes('food') || q.includes('meal')) {
+    return `${hotelConfig.policies.dining}\n\nType *menu* for more options or *bye* to end chat.`;
+  }
+  if (q.includes('park')) {
+    return `${hotelConfig.policies.parking}\n\nType *menu* for more options or *bye* to end chat.`;
+  }
+  if (q.includes('combine') || q.includes('overlap') || q.includes('how many room') || q.includes('total room') || q.includes('double') || q.includes('triple')) {
+    return `${hotelConfig.inventoryNote}\n\nReply *1* for room tariffs, *2* to request availability, or *bye* to end chat.`;
+  }
+  if (q.includes('price') || q.includes('rate') || q.includes('tariff') || q.includes('cost') || q.includes('discount')) {
+    return `${hotelConfig.policies.pricing}\n\nReply *1* to view starting tariffs or *2* to submit a booking inquiry.`;
+  }
+  if (q.includes('check-in') || q.includes('checkin') || q.includes('check-out') || q.includes('checkout') || q.includes('early') || q.includes('late')) {
+    return `${hotelConfig.policies.earlyCheckIn}`;
+  }
+  if (q.includes('id') || q.includes('aadhaar') || q.includes('passport') || q.includes('document')) {
+    return `${hotelConfig.policies.idProof}`;
+  }
+
+  return [
+    `I can help with *${hotelConfig.name}* room combinations (Single, Double & Triple suites), starting tariffs, check-in/out, parking, and location.`,
+    `Reply *menu* to see all options, *4* to talk to Front Desk (${hotelConfig.phone}), or *bye* to end this chat.`,
+  ].join('\n');
+}
+
+export class QueryResponder {
+  constructor({
+    apiKey = process.env.OPENROUTER_API_KEY,
+    model = process.env.OPENROUTER_MODEL || 'meta-llama/llama-3.1-8b-instruct',
+    provider = process.env.OPENROUTER_PROVIDER || 'deepinfra/fp8',
+    openrouterClient = null,
+  } = {}) {
+    this.apiKey = apiKey;
+    this.model = model;
+    this.provider = provider;
+    this.client = openrouterClient || (apiKey ? new OpenRouter({ apiKey }) : null);
+  }
+
+  async answer(text, history = []) {
+    if (!this.client) {
+      return answerWithFaq(text);
+    }
+
+    const messages = [
+      { role: 'system', content: buildSystemPrompt() },
+      ...history.slice(-6).map((turn) => ({
+        role: turn.role === 'model' ? 'assistant' : turn.role,
+        content: turn.text,
+      })),
+      { role: 'user', content: text },
+    ];
+
+    try {
+      const response = await Promise.race([
+        this.client.chat.send({
+          chatRequest: {
+            model: this.model,
+            messages,
+            provider: {
+              only: [this.provider],
+              allowFallbacks: false,
+            },
+            temperature: 0.3,
+            maxCompletionTokens: 300,
+          },
+        }),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('OpenRouter request timed out')), AI_TIMEOUT_MS).unref?.()
+        ),
+      ]);
+
+      const content = response?.choices?.[0]?.message?.content;
+      return content ? String(content).trim() : answerWithFaq(text);
+    } catch (err) {
+      logger.warn('OpenRouter fallback to FAQ', { error: err.message });
+      return answerWithFaq(text);
+    }
+  }
+}

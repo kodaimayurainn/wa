@@ -1,0 +1,17 @@
+{
+  "name": "kodaimayurainn-whatsapp-automation",
+  "version": "1.0.0",
+  "description": "WhatsApp automation for KodaiMayuraInn using Picky Assist API v2 (Webhooks + Push API)",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@openrouter/sdk": "^1.5.217",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}
