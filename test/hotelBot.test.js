@@ -4,7 +4,8 @@ import { HotelBot, extractIncomingText } from '../src/hotelBot.js';
 import { PickyAssistClient, normalizePhoneNumber } from '../src/pickyAssistClient.js';
 import { QueryResponder } from '../src/queryResponder.js';
 import { startKeepAwake } from '../src/keepAwake.js';
-import { createApp } from '../src/server.js';
+import { CrmStore } from '../src/crmStore.js';
+import { createApp, parseAdminNumbers } from '../src/server.js';
 
 test('normalizePhoneNumber strips +, spaces, and leading zeros', () => {
   assert.equal(normalizePhoneNumber('+91 98765-43210'), '919876543210');
@@ -22,16 +23,32 @@ test('extractIncomingText prefers raw message and decodes URL-encoded message-in
   );
 });
 
-test('HotelBot ignores messages if conversation did not start with Hi', async () => {
+test('HotelBot ignores messages if conversation did not start with exact Hi or Hello', async () => {
   const bot = new HotelBot();
-  const res = await bot.handleWebhook({
+  const res1 = await bot.handleWebhook({
     number: '919876543210',
     name: 'Arun',
     'message-in': 'What is the room rate?',
   });
+  assert.equal(res1.ignored, true);
+  assert.equal(res1.replyText, null);
 
-  assert.equal(res.ignored, true);
-  assert.equal(res.replyText, null);
+  const res2 = await bot.handleWebhook({
+    number: '919876543210',
+    name: 'Arun',
+    'message-in': 'Hi mam',
+  });
+  assert.equal(res2.ignored, true);
+  assert.equal(res2.replyText, null);
+
+  const res3 = await bot.handleWebhook({
+    number: '919876543210',
+    name: 'Arun',
+    'message-in': 'hello',
+  });
+  assert.equal(res3.ignored, false);
+  assert.match(res3.replyText, /Hello Arun! Welcome to \*KodaiMayuraInn\*/);
+  bot.sessions.destroy();
 });
 
 test('HotelBot activates on Hi, answers queries, and stops interacting after Bye', async () => {
@@ -259,4 +276,139 @@ test('startKeepAwake pings /health endpoint and stops cleanly', async () => {
   await keepAwake.ping();
   keepAwake.stop();
   assert.equal(pingCount, 1);
+});
+
+test('Rates & availability query says Ill check, ends convo without ending note, and sends admin summary', async () => {
+  let inactivityCalled = false;
+  const bot = new HotelBot({
+    queryResponder: new QueryResponder({ apiKey: '' }),
+    inactivityTimeoutMs: 50,
+    cleanupIntervalMs: 20,
+    onInactivitySummary: () => {
+      inactivityCalled = true;
+    },
+  });
+
+  const number = '919876543210';
+  await bot.handleWebhook({ number, name: 'Ravi', message_in_raw: 'Hi' });
+  await bot.handleWebhook({ number, name: 'Ravi', message_in_raw: 'Is parking available?' });
+
+  const rateRes = await bot.handleWebhook({
+    number,
+    name: 'Ravi',
+    message_in_raw: 'What is the room rate and availability for tomorrow?',
+  });
+
+  assert.equal(rateRes.ignored, false);
+  assert.equal(rateRes.replyText, "I'll check and get back to you.");
+  assert.doesNotMatch(rateRes.replyText, /bye|Thank you|Type \*Hi\*/i);
+  assert.match(rateRes.staffAlert, /Rates \/ Availability Enquiry/);
+  assert.match(rateRes.staffAlert, /Is parking available\?/);
+
+  // Conversation ended immediately -> next message without Hi is ignored
+  const afterRes = await bot.handleWebhook({ number, name: 'Ravi', message_in_raw: 'Hello?' });
+  assert.equal(afterRes.ignored, true);
+
+  // Wait past inactivityTimeoutMs -> 30-min inactivity summary must NOT fire for rates/availability
+  await new Promise((r) => setTimeout(r, 90));
+  bot.sessions.destroy();
+  assert.equal(inactivityCalled, false);
+});
+
+test('Calling query replies with feel free to call', async () => {
+  const bot = new HotelBot({ queryResponder: new QueryResponder({ apiKey: '' }) });
+  const number = '919876543212';
+
+  await bot.handleWebhook({ number, name: 'Meera', message_in_raw: 'Hi' });
+  const callRes = await bot.handleWebhook({
+    number,
+    name: 'Meera',
+    message_in_raw: 'Can I call you?',
+  });
+
+  assert.match(callRes.replyText, /Feel free to call us/i);
+  assert.ok(callRes.staffAlert);
+  bot.sessions.destroy();
+});
+
+test('Inactivity timeout sends chat summary to admin when user stops replying', async () => {
+  let summaryMessage = null;
+  const bot = new HotelBot({
+    queryResponder: new QueryResponder({ apiKey: '' }),
+    inactivityTimeoutMs: 40,
+    cleanupIntervalMs: 15,
+    onInactivitySummary: (msg) => {
+      summaryMessage = msg;
+    },
+  });
+
+  const number = '919876543213';
+  await bot.handleWebhook({ number, name: 'Karthik', message_in_raw: 'Hi' });
+  await bot.handleWebhook({ number, name: 'Karthik', message_in_raw: 'Is parking available?' });
+
+  await new Promise((r) => setTimeout(r, 90));
+  bot.sessions.destroy();
+
+  assert.ok(summaryMessage);
+  assert.match(summaryMessage, /Inactive Enquiry Summary \(30\+ mins\)/);
+  assert.match(summaryMessage, /Karthik/);
+  assert.match(summaryMessage, /Is parking available\?/);
+});
+
+test('parseAdminNumbers parses comma-separated admin numbers', () => {
+  assert.deepEqual(parseAdminNumbers('919442325891, 916383744523'), [
+    '919442325891',
+    '916383744523',
+  ]);
+});
+
+test('Dashboard serves UI, CRM leads, stage updates, and raw logs', async () => {
+  const crmStore = new CrmStore();
+  const bot = new HotelBot({
+    crmStore,
+    queryResponder: new QueryResponder({ apiKey: '' }),
+  });
+  const app = createApp({ bot, crmStore, frontDeskNumber: '919442325891,916383744523' });
+  const server = app.listen(0);
+
+  try {
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Trigger a lead via webhook
+    await fetch(`${baseUrl}/webhook/pickyassist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ number: '919999999999', name: 'Sita', 'message-in': 'Hi' }),
+    });
+
+    const dashRes = await fetch(`${baseUrl}/dashboard`);
+    assert.equal(dashRes.status, 200);
+    const html = await dashRes.text();
+    assert.match(html, /KODAIMAYURAINN/);
+
+    const overviewRes = await fetch(`${baseUrl}/api/dashboard/overview`);
+    assert.equal(overviewRes.status, 200);
+    const overview = await overviewRes.json();
+    assert.equal(overview.stats.totalLeads, 1);
+    assert.equal(overview.leads[0].name, 'Sita');
+
+    const patchRes = await fetch(`${baseUrl}/api/dashboard/leads/919999999999`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stage: 'Confirmed', notes: 'Advance received' }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.lead.stage, 'Confirmed');
+    assert.equal(patched.lead.notes, 'Advance received');
+
+    const logsRes = await fetch(`${baseUrl}/api/dashboard/logs`);
+    assert.equal(logsRes.status, 200);
+    const logsData = await logsRes.json();
+    assert.ok(logsData.logs.length > 0);
+  } finally {
+    bot.sessions.destroy();
+    server.close();
+  }
 });

@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KodaiMayuraInn — WhatsApp CRM & Logs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-cream: #F4EDE7;
+      --bg-card: #FFFFFF;
+      --accent-orange: #FF5400;
+      --accent-orange-hover: #E04800;
+      --ink-black: #111111;
+      --ink-muted: #5C534C;
+      --border-subtle: #E2D7CD;
+      --terminal-bg: #151210;
+      --terminal-text: #F4EDE7;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-cream);
+      color: var(--ink-black);
+      min-height: 100vh;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    /* Decorative organic orange ribbon from reference theme */
+    .ribbon-bg {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.16;
+    }
+
+    .container {
+      position: relative;
+      z-index: 1;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 28px 64px;
+    }
+
+    /* Top Pill Navigation */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 32px;
+    }
+
+    .nav-pills {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .pill-btn {
+      border: none;
+      background: var(--bg-card);
+      color: var(--ink-black);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 11px 20px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: transform 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+      box-shadow: 0 2px 8px rgba(17, 17, 17, 0.04);
+    }
+
+    .pill-btn:hover { transform: translateY(-1px); }
+    .pill-btn.active {
+      background: var(--accent-orange);
+      color: #FFFFFF;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .hours-meta {
+      font-size: 12px;
+      line-height: 1.35;
+      font-weight: 600;
+      color: var(--ink-black);
+      text-align: right;
+    }
+
+    .cta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--ink-black);
+      color: #FFFFFF;
+      border: none;
+      border-radius: 999px;
+      padding: 6px 6px 6px 18px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .cta-pill .arrow-circle {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--accent-orange);
+      color: var(--ink-black);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 14px;
+    }
+
+    /* Editorial Hero */
+    .hero {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      flex-wrap: wrap;
+      margin-bottom: 28px;
+    }
+
+    .hero-title {
+      font-family: 'Barlow Condensed', sans-serif;
+      font-size: clamp(44px, 6vw, 76px);
+      font-weight: 800;
+      line-height: 0.92;
+      letter-spacing: -0.02em;
+      text-transform: uppercase;
+      color: var(--accent-orange);
+    }
+
+    .hero-title span.black {
+      color: var(--ink-black);
+    }
+
+    .callout-pill {
+      border: 1.5px solid var(--accent-orange);
+      border-radius: 999px;
+      padding: 12px 22px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--accent-orange);
+      background: rgba(255, 255, 255, 0.72);
+      max-width: 360px;
+      line-height: 1.4;
+      transform: rotate(-1.5deg);
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+      margin-bottom: 28px;
+    }
+
+    .kpi-card {
+      background: var(--bg-card);
+      border: 1.5px solid var(--ink-black);
+      border-radius: 20px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .kpi-card.highlight {
+      background: var(--accent-orange);
+      border-color: var(--accent-orange);
+      color: #FFFFFF;
+    }
+
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      opacity: 0.8;
+    }
+
+    .kpi-value {
+      font-family: 'Barlow Condensed', sans-serif;
+      font-size: 46px;
+      font-weight: 800;
+      line-height: 1;
+    }
+
+    .kpi-sub {
+      font-size: 12px;
+      opacity: 0.85;
+    }
+
+    /* Panel */
+    .panel {
+      display: none;
+      background: var(--bg-card);
+      border: 1.5px solid var(--ink-black);
+      border-radius: 24px;
+      padding: 24px;
+      box-shadow: 0 10px 30px rgba(17, 17, 17, 0.05);
+    }
+
+    .panel.active { display: block; }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+
+    .panel-title {
+      font-family: 'Barlow Condensed', sans-serif;
+      font-size: 30px;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: var(--ink-black);
+    }
+
+    .controls-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .input, .select, .textarea {
+      font-family: inherit;
+      font-size: 13px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1.5px solid var(--border-subtle);
+      background: #FAF7F4;
+      color: var(--ink-black);
+      outline: none;
+    }
+
+    .input:focus, .select:focus, .textarea:focus {
+      border-color: var(--accent-orange);
+    }
+
+    /* CRM Table */
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th {
+      text-align: left;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      padding: 12px 10px;
+      border-bottom: 1.5px solid var(--ink-black);
+    }
+
+    td {
+      padding: 14px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      vertical-align: top;
+    }
+
+    .guest-name { font-weight: 700; font-size: 14px; }
+    .guest-phone { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--ink-muted); }
+
+    .stage-select {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1.5px solid var(--ink-black);
+      background: #FAF7F4;
+      cursor: pointer;
+    }
+
+    .stage-select[data-stage="Checking Rates/Availability"] {
+      border-color: var(--accent-orange);
+      color: var(--accent-orange);
+      background: #FFF3EC;
+    }
+
+    .stage-select[data-stage="Confirmed"] {
+      border-color: #15803D;
+      color: #15803D;
+      background: #DCFCE7;
+    }
+
+    .btn-sm {
+      border: 1.5px solid var(--ink-black);
+      background: var(--bg-card);
+      color: var(--ink-black);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-sm.orange {
+      background: var(--accent-orange);
+      border-color: var(--accent-orange);
+      color: #FFFFFF;
+    }
+
+    /* Raw Console Logs */
+    .terminal-box {
+      background: var(--terminal-bg);
+      color: var(--terminal-text);
+      border-radius: 18px;
+      padding: 18px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      line-height: 1.6;
+      height: 460px;
+      overflow-y: auto;
+      border: 1.5px solid var(--ink-black);
+    }
+
+    .log-line { white-space: pre-wrap; word-break: break-word; padding: 2px 0; }
+    .log-WARN { color: #FFB020; }
+    .log-ERROR { color: #FF5A5F; }
+    .log-INFO { color: #E8DFD7; }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #111111;
+      color: #FFFFFF;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #FF5400;
+      animation: pulse 1.6s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 17, 17, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      background: var(--bg-cream);
+      border: 2px solid var(--ink-black);
+      border-radius: 24px;
+      max-width: 600px;
+      width: 100%;
+      padding: 24px;
+      max-height: 85vh;
+      overflow-y: auto;
+    }
+
+    .chat-item {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+
+    .form-grid {
+      display: grid;
+      gap: 14px;
+      max-width: 560px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 16px;
+      color: var(--ink-muted);
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <svg class="ribbon-bg" viewBox="0 0 1440 900" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+    <path d="M560 -20C540 160 320 280 580 420C840 560 1120 340 1050 560C980 780 340 520 350 740C360 900 180 880 120 920" stroke="#FF5400" stroke-width="22" stroke-linecap="round"/>
+  </svg>
+
+  <div class="container">
+    <header class="topbar">
+      <nav class="nav-pills">
+        <button class="pill-btn active" data-tab="crm">Leads & CRM</button>
+        <button class="pill-btn" data-tab="logs">Raw Console Logs</button>
+        <button class="pill-btn" data-tab="notify">Send WhatsApp</button>
+      </nav>
+      <div class="topbar-right">
+        <div class="hours-meta" id="hotelMeta">
+          KodaiMayuraInn<br />
+          Loading status...
+        </div>
+        <button class="cta-pill" id="refreshBtn" type="button">
+          Refresh Live <span class="arrow-circle">↗</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="hero">
+      <h1 class="hero-title">
+        KODAIMAYURAINN <span class="black">STUDIO CRM</span>
+      </h1>
+      <div class="callout-pill">
+        Enquiry-only WhatsApp concierge, real-time guest leads &amp; raw server console logs in one place.
+      </div>
+    </section>
+
+    <section class="kpi-grid">
+      <div class="kpi-card highlight">
+        <div class="kpi-label">Total Leads</div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+        <div class="kpi-sub">Tracked from WhatsApp</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Checking Rates / Avail</div>
+        <div class="kpi-value" id="kpiRates">0</div>
+        <div class="kpi-sub">Awaiting admin callback</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Active Hi–Bye Chats</div>
+        <div class="kpi-value" id="kpiActive">0</div>
+        <div class="kpi-sub">Live 30-min sessions</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Confirmed Stays</div>
+        <div class="kpi-value" id="kpiConfirmed">0</div>
+        <div class="kpi-sub">Marked in CRM</div>
+      </div>
+    </section>
+
+    <!-- CRM & Leads Panel -->
+    <section class="panel active" id="panel-crm">
+      <div class="panel-header">
+        <h2 class="panel-title">Leads &amp; Enquiry Pipeline</h2>
+        <div class="controls-row">
+          <input class="input" id="searchInput" type="search" placeholder="Search name, phone, query..." />
+          <select class="select" id="stageFilter">
+            <option value="">All Stages</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Guest</th>
+              <th>CRM Stage</th>
+              <th>Latest Enquiry / Message</th>
+              <th>Admin Notes</th>
+              <th>Updated</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="leadsTbody"></tbody>
+        </table>
+        <div class="empty-state" id="leadsEmpty" style="display:none;">
+          No leads yet. When a guest sends <strong>Hi</strong> or <strong>Hello</strong> on WhatsApp, they will appear here automatically.
+        </div>
+      </div>
+    </section>
+
+    <!-- Raw Console Logs Panel -->
+    <section class="panel" id="panel-logs">
+      <div class="panel-header">
+        <div class="controls-row">
+          <h2 class="panel-title">Raw Console Logs</h2>
+          <span class="live-badge"><span class="live-dot"></span> LIVE STREAM</span>
+        </div>
+        <div class="controls-row">
+          <select class="select" id="logLevelFilter">
+            <option value="ALL">All Levels</option>
+            <option value="INFO">INFO</option>
+            <option value="WARN">WARN</option>
+            <option value="ERROR">ERROR</option>
+          </select>
+          <button class="btn-sm" id="clearLogsViewBtn" type="button">Clear View</button>
+        </div>
+      </div>
+      <div class="terminal-box" id="terminalBox"></div>
+    </section>
+
+    <!-- Send WhatsApp Panel -->
+    <section class="panel" id="panel-notify">
+      <div class="panel-header">
+        <h2 class="panel-title">Send WhatsApp via Push API</h2>
+      </div>
+      <form class="form-grid" id="notifyForm">
+        <input class="input" id="notifyNumber" placeholder="Guest WhatsApp (e.g. 919876543210)" required />
+        <select class="select" id="notifyType">
+          <option value="custom">Custom Message</option>
+          <option value="booking_confirmed">Booking Confirmed Template</option>
+          <option value="checkin_reminder">Check-in Reminder Template</option>
+          <option value="checkout_feedback">Checkout Feedback Template</option>
+        </select>
+        <input class="input" id="notifyName" placeholder="Guest Name (optional)" />
+        <textarea class="textarea" id="notifyMessage" rows="4" placeholder="Write your WhatsApp message..."></textarea>
+        <button class="pill-btn active" type="submit" style="width: fit-content;">Send Message ↗</button>
+        <div id="notifyResult" style="font-size: 13px; font-weight: 600;"></div>
+      </form>
+    </section>
+  </div>
+
+  <!-- Chat Summary Modal -->
+  <div class="modal-backdrop" id="chatModal">
+    <div class="modal">
+      <div class="panel-header" style="margin-bottom: 14px;">
+        <div>
+          <h3 class="panel-title" id="modalGuestTitle" style="font-size: 24px;">Guest Chat</h3>
+          <div class="guest-phone" id="modalGuestPhone"></div>
+        </div>
+        <button class="btn-sm" id="closeModalBtn" type="button">Close</button>
+      </div>
+      <div id="modalChatBody"></div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      leads: [],
+      stages: [],
+      logs: [],
+      logFilter: 'ALL',
+    };
+
+    // Tab switching
+    document.querySelectorAll('.pill-btn[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.pill-btn[data-tab]').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById(`panel-${btn.dataset.tab}`).classList.add('active');
+      });
+    });
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function loadOverview() {
+      const res = await fetch('/api/dashboard/overview');
+      const data = await res.json();
+      state.leads = data.leads || [];
+      state.stages = data.stages || [];
+
+      document.getElementById('hotelMeta').innerHTML =
+        `${escapeHtml(data.hotel.name)} • ${data.hotel.adminNumbers.length} Admin(s)<br/>Uptime: ${data.uptimeSeconds}s`;
+
+      document.getElementById('kpiTotal').textContent = data.stats.totalLeads;
+      document.getElementById('kpiRates').textContent = data.stats.checkingRates;
+      document.getElementById('kpiActive').textContent = data.activeSessions;
+      document.getElementById('kpiConfirmed').textContent = data.stats.confirmed;
+
+      const stageFilter = document.getElementById('stageFilter');
+      if (stageFilter.options.length <= 1) {
+        for (const st of state.stages) {
+          const opt = document.createElement('option');
+          opt.value = st;
+          opt.textContent = st;
+          stageFilter.appendChild(opt);
+        }
+      }
+
+      renderLeads();
+    }
+
+    function renderLeads() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const stage = document.getElementById('stageFilter').value;
+
+      const filtered = state.leads.filter((lead) => {
+        if (stage && lead.stage !== stage) return false;
+        if (!q) return true;
+        return (
+          lead.name.toLowerCase().includes(q) ||
+          lead.number.toLowerCase().includes(q) ||
+          (lead.inquiryDetails || '').toLowerCase().includes(q) ||
+          (lead.lastMessage || '').toLowerCase().includes(q)
+        );
+      });
+
+      const tbody = document.getElementById('leadsTbody');
+      const empty = document.getElementById('leadsEmpty');
+      tbody.innerHTML = '';
+
+      if (filtered.length === 0) {
+        empty.style.display = 'block';
+        return;
+      }
+      empty.style.display = 'none';
+
+      for (const lead of filtered) {
+        const tr = document.createElement('tr');
+        const stageOptions = state.stages
+          .map((s) => `<option value="${escapeHtml(s)}" ${s === lead.stage ? 'selected' : ''}>${escapeHtml(s)}</option>`)
+          .join('');
+
+        tr.innerHTML = `
+          <td>
+            <div class="guest-name">${escapeHtml(lead.name)}</div>
+            <div class="guest-phone">+${escapeHtml(lead.number)}</div>
+          </td>
+          <td>
+            <select class="stage-select" data-number="${escapeHtml(lead.number)}" data-stage="${escapeHtml(lead.stage)}">
+              ${stageOptions}
+            </select>
+          </td>
+          <td>
+            <div>${escapeHtml(lead.inquiryDetails || lead.lastMessage || '—')}</div>
+          </td>
+          <td>
+            <input class="input note-input" data-number="${escapeHtml(lead.number)}" value="${escapeHtml(lead.notes || '')}" placeholder="Add CRM note..." style="min-width:160px;" />
+          </td>
+          <td style="white-space:nowrap;color:#5C534C;">
+            ${new Date(lead.updatedAt).toLocaleString()}
+          </td>
+          <td style="white-space:nowrap;">
+            <button class="btn-sm orange view-chat-btn" data-number="${escapeHtml(lead.number)}" type="button">Chat Summary</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      }
+
+      tbody.querySelectorAll('.stage-select').forEach((sel) => {
+        sel.addEventListener('change', async () => {
+          sel.dataset.stage = sel.value;
+          await fetch(`/api/dashboard/leads/${encodeURIComponent(sel.dataset.number)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ stage: sel.value }),
+          });
+          loadOverview();
+        });
+      });
+
+      tbody.querySelectorAll('.note-input').forEach((inp) => {
+        inp.addEventListener('change', async () => {
+          await fetch(`/api/dashboard/leads/${encodeURIComponent(inp.dataset.number)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ notes: inp.value }),
+          });
+        });
+      });
+
+      tbody.querySelectorAll('.view-chat-btn').forEach((btn) => {
+        btn.addEventListener('click', () => openChatModal(btn.dataset.number));
+      });
+    }
+
+    function openChatModal(number) {
+      const lead = state.leads.find((l) => l.number === number);
+      if (!lead) return;
+      document.getElementById('modalGuestTitle').textContent = lead.name || 'Guest';
+      document.getElementById('modalGuestPhone').textContent = `+${lead.number} • ${lead.stage}`;
+
+      const body = document.getElementById('modalChatBody');
+      const items = lead.chatSummary || [];
+      if (items.length === 0) {
+        body.innerHTML = '<div class="empty-state">No chat turns recorded yet.</div>';
+      } else {
+        body.innerHTML = items
+          .map(
+            (turn) => `
+              <div class="chat-item">
+                <div><strong>Guest:</strong> ${escapeHtml(turn.guest)}</div>
+                <div style="margin-top:4px;color:#5C534C;"><strong>Bot:</strong> ${escapeHtml(turn.bot)}</div>
+              </div>`
+          )
+          .join('');
+      }
+      document.getElementById('chatModal').classList.add('open');
+    }
+
+    document.getElementById('closeModalBtn').addEventListener('click', () => {
+      document.getElementById('chatModal').classList.remove('open');
+    });
+
+    function renderLogs() {
+      const box = document.getElementById('terminalBox');
+      const filtered = state.logs.filter(
+        (l) => state.logFilter === 'ALL' || l.level === state.logFilter
+      );
+      box.innerHTML = filtered
+        .map((l) => `<div class="log-line log-${escapeHtml(l.level)}">${escapeHtml(l.raw)}</div>`)
+        .join('');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function loadLogs() {
+      const res = await fetch('/api/dashboard/logs?limit=250');
+      const data = await res.json();
+      state.logs = data.logs || [];
+      renderLogs();
+    }
+
+    function connectLogStream() {
+      const es = new EventSource('/api/dashboard/logs/stream');
+      es.onmessage = (evt) => {
+        try {
+          const entry = JSON.parse(evt.data);
+          state.logs.push(entry);
+          if (state.logs.length > 500) state.logs.shift();
+          renderLogs();
+        } catch {}
+      };
+    }
+
+    document.getElementById('searchInput').addEventListener('input', renderLeads);
+    document.getElementById('stageFilter').addEventListener('change', renderLeads);
+    document.getElementById('logLevelFilter').addEventListener('change', (e) => {
+      state.logFilter = e.target.value;
+      renderLogs();
+    });
+    document.getElementById('clearLogsViewBtn').addEventListener('click', () => {
+      state.logs = [];
+      renderLogs();
+    });
+    document.getElementById('refreshBtn').addEventListener('click', loadOverview);
+
+    document.getElementById('notifyForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const resultEl = document.getElementById('notifyResult');
+      resultEl.textContent = 'Sending...';
+      try {
+        const res = await fetch('/api/send-notification', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            number: document.getElementById('notifyNumber').value.trim(),
+            type: document.getElementById('notifyType').value,
+            guestName: document.getElementById('notifyName').value.trim() || 'Guest',
+            message: document.getElementById('notifyMessage').value.trim(),
+          }),
+        });
+        const data = await res.json();
+        resultEl.textContent = res.ok ? '✅ Message sent!' : `❌ ${data.error || 'Failed'}`;
+      } catch (err) {
+        resultEl.textContent = `❌ ${err.message}`;
+      }
+    });
+
+    loadOverview();
+    loadLogs();
+    connectLogStream();
+    setInterval(loadOverview, 15000);
+  </script>
+</body>
+</html>

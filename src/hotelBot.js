@@ -2,6 +2,7 @@ import { hotelConfig } from './config/hotel.js';
 import { SessionStore } from './sessionStore.js';
 import { Guardrails } from './guardrails.js';
 import { QueryResponder } from './queryResponder.js';
+import { CrmStore } from './crmStore.js';
 import { logger } from './logger.js';
 
 /**
@@ -33,11 +34,24 @@ export function extractIncomingText(payload) {
 }
 
 export function isHiTrigger(text) {
-  return /^hi+\b/i.test(text.trim());
+  return /^(hi|hello)$/i.test(text.trim());
 }
 
 export function isByeTrigger(text) {
   return /^(bye+|goodbye)\b/i.test(text.trim());
+}
+
+export function isRatesOrAvailabilityQuery(text) {
+  if (/\b(parking|wifi|wi-fi|food|breakfast|dining|restaurant|heater)\s+available\b/i.test(text)) {
+    return false;
+  }
+  return /\b(rate|rates|price|prices|pricing|tariff|tariffs|cost|costs|charge|charges|fee|fees|discount|discounts|how\s+much|availability|available|vacant|vacancy)\b/i.test(
+    text
+  );
+}
+
+export function isCallQuery(text) {
+  return /\b(call|calling|phone|telephone|ring)\b/i.test(text);
 }
 
 export function buildMainMenu(guestName) {
@@ -45,25 +59,25 @@ export function buildMainMenu(guestName) {
   return [
     `${greeting} Welcome to *${hotelConfig.name}* (${hotelConfig.location}).`,
     '',
-    'Reply with a number or ask any question about our hotel:',
-    '1️⃣ Rooms & Tariff',
-    '2️⃣ Book a Room / Check Availability',
+    'All chats here are for enquiries. Reply with a number or ask any question:',
+    '1️⃣ Rooms & Combinations',
+    '2️⃣ Submit Stay Enquiry',
     '3️⃣ Check-in Info & Location',
-    '4️⃣ Talk to Front Desk',
+    '4️⃣ Talk / Call Front Desk',
     '',
     '_Type *menu* anytime for options, or *bye* to end the chat._',
   ].join('\n');
 }
 
 function buildRoomsMessage() {
-  const lines = [`*Rooms & Tariff at ${hotelConfig.name}*`, ''];
+  const lines = [`*Rooms & Combinations at ${hotelConfig.name}*`, ''];
   for (const room of hotelConfig.rooms) {
-    lines.push(`*${room.id}. ${room.name}* — ${room.rate}`);
+    lines.push(`*${room.id}. ${room.name}*`);
     lines.push(`   Capacity: ${room.capacity}`);
     lines.push(`   Includes: ${room.amenities}`);
     lines.push('');
   }
-  lines.push('Reply *2* to start a booking inquiry, *menu* for the main menu, or *bye* to end chat.');
+  lines.push('Reply *2* to submit a stay enquiry, *menu* for the main menu, or *bye* to end chat.');
   return lines.join('\n');
 }
 
@@ -77,7 +91,7 @@ function buildLocationMessage() {
     `📞 Phone: ${hotelConfig.phone} (${hotelConfig.supportHours})`,
     `🌐 Website: ${hotelConfig.website}`,
     '',
-    'Reply *2* to book a stay, *menu* to go back, or *bye* to end chat.',
+    'Reply *2* to submit a stay enquiry, *menu* to go back, or *bye* to end chat.',
   ].join('\n');
 }
 
@@ -99,14 +113,49 @@ function summarizeLine(text, maxLen = 140) {
 
 export class HotelBot {
   constructor({
-    sessionStore = new SessionStore(),
+    sessionStore = null,
     guardrails = new Guardrails(),
     queryResponder = new QueryResponder(),
+    crmStore = new CrmStore(),
+    onInactivitySummary = null,
+    inactivityTimeoutMs = 30 * 60 * 1000,
+    cleanupIntervalMs = 60 * 1000,
   } = {}) {
-    this.sessions = sessionStore;
+    this.onInactivitySummary = onInactivitySummary;
+    this.crm = crmStore;
+    this.sessions =
+      sessionStore ||
+      new SessionStore(inactivityTimeoutMs, {
+        cleanupIntervalMs,
+        onExpire: (senderNumber, sessionData) => this.handleSessionExpire(senderNumber, sessionData),
+      });
     this.guardrails = guardrails;
     this.queryResponder = queryResponder;
     this.userQueues = new Map();
+  }
+
+  handleSessionExpire(senderNumber, sessionData) {
+    if (!sessionData?.active || sessionData.summarySent || !this.onInactivitySummary) {
+      return;
+    }
+
+    const chatSummary = formatChatSummary(sessionData.askedLog || []);
+    const summaryAlert = [
+      `⏳ *Inactive Enquiry Summary (30+ mins) — ${hotelConfig.name}*`,
+      `Guest: ${sessionData.guestName || 'Guest'}`,
+      `WhatsApp: +${senderNumber}`,
+      '',
+      `*Chat Summary (What they asked):*`,
+      chatSummary,
+    ].join('\n');
+
+    logger.info('Session expired after inactivity, sending summary to admin', {
+      senderNumber,
+    });
+
+    Promise.resolve(this.onInactivitySummary(summaryAlert)).catch((err) => {
+      logger.error('Failed to send inactivity summary', { senderNumber, error: err.message });
+    });
   }
 
   /**
@@ -155,11 +204,21 @@ export class HotelBot {
         if (!guard.allowed) {
           return { replyText: guard.safeReply, staffAlert: null, ignored: false };
         }
+        const initialLog = [{ guest: text, bot: 'Sent Main Menu' }];
         this.sessions.set(senderNumber, {
           active: true,
+          guestName: guestName || 'Guest',
           flow: null,
+          summarySent: false,
           history: [],
-          askedLog: [{ guest: text, bot: 'Sent Main Menu' }],
+          askedLog: initialLog,
+        });
+        this.crm.upsertLead({
+          number: senderNumber,
+          name: guestName || 'Guest',
+          stage: 'New Enquiry',
+          lastMessage: text,
+          chatSummary: initialLog,
         });
         return {
           replyText: buildMainMenu(guestName),
@@ -170,6 +229,8 @@ export class HotelBot {
 
       return { replyText: null, staffAlert: null, ignored: true };
     }
+
+    const resolvedName = guestName || session.guestName || 'Guest';
 
     // Gate 2: End conversation on "Bye"
     if (isByeTrigger(text)) {
@@ -200,7 +261,9 @@ export class HotelBot {
       askedLog.push({ guest: text, bot: 'Sent Main Menu' });
       this.sessions.set(senderNumber, {
         active: true,
+        guestName: resolvedName,
         flow: null,
+        summarySent: false,
         history,
         askedLog: askedLog.slice(-15),
       });
@@ -212,30 +275,42 @@ export class HotelBot {
     }
 
     if (lower === 'cancel') {
-      askedLog.push({ guest: text, bot: 'Cancelled booking inquiry' });
+      askedLog.push({ guest: text, bot: 'Cancelled enquiry form' });
       this.sessions.set(senderNumber, {
         active: true,
+        guestName: resolvedName,
         flow: null,
+        summarySent: session.summarySent || false,
         history,
         askedLog: askedLog.slice(-15),
       });
       return {
-        replyText: `Booking inquiry cancelled.\n\n${buildMainMenu(guestName)}`,
+        replyText: `Enquiry cancelled.\n\n${buildMainMenu(guestName)}`,
         staffAlert: null,
         ignored: false,
       };
     }
 
-    // Single-message booking inquiry submission -> send inquiry + whole chat summary to staff alert number
+    // Single-message booking enquiry submission (accepts all kinds of date & room inputs)
     if (session.flow === 'booking_details') {
       const chatSummary = formatChatSummary(askedLog);
-      askedLog.push({ guest: text, bot: 'Booking inquiry submitted' });
+      askedLog.push({ guest: text, bot: 'Enquiry submitted' });
 
       this.sessions.set(senderNumber, {
         active: true,
+        guestName: resolvedName,
         flow: null,
+        summarySent: true,
         history,
         askedLog: askedLog.slice(-15),
+      });
+      this.crm.upsertLead({
+        number: senderNumber,
+        name: resolvedName,
+        stage: 'New Enquiry',
+        lastMessage: text,
+        inquiryDetails: text,
+        chatSummary: askedLog.slice(-15),
       });
 
       return {
@@ -244,12 +319,12 @@ export class HotelBot {
           '',
           `Details: ${text}`,
           '',
-          `Our reservations team will check availability and get back to you shortly. For urgent queries, call ${hotelConfig.phone}.`,
+          `Our team will check and get back to you shortly. Feel free to call us at ${hotelConfig.phone}.`,
           '_Type *menu* for options or *bye* to end the chat._',
         ].join('\n'),
         staffAlert: [
           `🏨 *New Booking Inquiry — ${hotelConfig.name}*`,
-          `Guest: ${guestName || 'Guest'}`,
+          `Guest: ${resolvedName}`,
           `WhatsApp: +${senderNumber}`,
           '',
           `*Inquiry Details:*`,
@@ -262,24 +337,67 @@ export class HotelBot {
       };
     }
 
+    // Rates & Availability Rule:
+    // Do NOT discuss rates or availability. Say "I'll check and get back to you.",
+    // end convo immediately WITHOUT the ending note, send summary to admin,
+    // and clear session so the 30-min inactivity rule is NOT triggered.
+    if (isRatesOrAvailabilityQuery(text)) {
+      const chatSummary = formatChatSummary(askedLog);
+      const updatedLog = [...askedLog, { guest: text, bot: "I'll check and get back to you." }];
+      this.crm.upsertLead({
+        number: senderNumber,
+        name: resolvedName,
+        stage: 'Checking Rates/Availability',
+        lastMessage: text,
+        inquiryDetails: text,
+        chatSummary: updatedLog.slice(-15),
+      });
+      this.sessions.clear(senderNumber);
+
+      return {
+        replyText: "I'll check and get back to you.",
+        staffAlert: [
+          `📋 *Rates / Availability Enquiry — ${hotelConfig.name}*`,
+          `Guest: ${resolvedName}`,
+          `WhatsApp: +${senderNumber}`,
+          '',
+          `*Latest Request:*`,
+          text,
+          '',
+          `*Chat Summary (What they asked):*`,
+          chatSummary,
+        ].join('\n'),
+        ignored: false,
+      };
+    }
+
     // Main menu selections
     if (lower === '1') {
-      askedLog.push({ guest: '1 (Rooms & Tariff)', bot: 'Sent room options & starting tariffs' });
-      this.sessions.set(senderNumber, { active: true, flow: null, history, askedLog: askedLog.slice(-15) });
+      askedLog.push({ guest: '1 (Rooms & Combinations)', bot: 'Sent room combinations & amenities' });
+      this.sessions.set(senderNumber, {
+        active: true,
+        guestName: resolvedName,
+        flow: null,
+        summarySent: false,
+        history,
+        askedLog: askedLog.slice(-15),
+      });
       return { replyText: buildRoomsMessage(), staffAlert: null, ignored: false };
     }
 
     if (lower === '2') {
-      askedLog.push({ guest: '2 (Book a Room)', bot: 'Requested single-message booking details' });
+      askedLog.push({ guest: '2 (Submit Stay Enquiry)', bot: 'Requested single-message enquiry details' });
       this.sessions.set(senderNumber, {
         active: true,
+        guestName: resolvedName,
         flow: 'booking_details',
+        summarySent: false,
         history,
         askedLog: askedLog.slice(-15),
       });
       return {
         replyText: [
-          `Great! Please share all your booking details in a *single message*:`,
+          `Great! Please share your enquiry details in a *single message* (any format for dates & rooms is welcome):`,
           `• *Check-in Date*`,
           `• *Check-out Date*`,
           `• *Number of Adults & Children*`,
@@ -295,23 +413,37 @@ export class HotelBot {
 
     if (lower === '3') {
       askedLog.push({ guest: '3 (Location & Check-in)', bot: 'Sent address, Maps link & check-in/out timings' });
-      this.sessions.set(senderNumber, { active: true, flow: null, history, askedLog: askedLog.slice(-15) });
+      this.sessions.set(senderNumber, {
+        active: true,
+        guestName: resolvedName,
+        flow: null,
+        summarySent: false,
+        history,
+        askedLog: askedLog.slice(-15),
+      });
       return { replyText: buildLocationMessage(), staffAlert: null, ignored: false };
     }
 
-    if (lower === '4') {
+    if (lower === '4' || isCallQuery(text)) {
       const chatSummary = formatChatSummary(askedLog);
-      askedLog.push({ guest: '4 (Talk to Front Desk)', bot: 'Escalated to Front Desk' });
-      this.sessions.set(senderNumber, { active: true, flow: null, history, askedLog: askedLog.slice(-15) });
+      askedLog.push({ guest: text, bot: 'Shared phone number & notified Front Desk' });
+      this.sessions.set(senderNumber, {
+        active: true,
+        guestName: resolvedName,
+        flow: null,
+        summarySent: false,
+        history,
+        askedLog: askedLog.slice(-15),
+      });
       return {
         replyText: [
-          `We have notified our Front Desk team at *${hotelConfig.name}*.`,
-          `Someone will reach out to you shortly, or you can call us directly at ${hotelConfig.phone} (${hotelConfig.supportHours}).`,
+          `Feel free to call us at ${hotelConfig.phone} (${hotelConfig.supportHours}).`,
+          `We have also notified our Front Desk team at *${hotelConfig.name}* to reach out to you.`,
           '_Type *bye* to end the chat._',
         ].join('\n'),
         staffAlert: [
-          `🔔 *Front Desk Request — ${hotelConfig.name}*`,
-          `Guest: ${guestName || 'Unknown'}`,
+          `🔔 *Front Desk / Call Request — ${hotelConfig.name}*`,
+          `Guest: ${resolvedName}`,
           `WhatsApp: +${senderNumber}`,
           `Message: "${text}"`,
           '',
@@ -322,7 +454,7 @@ export class HotelBot {
       };
     }
 
-    // Open-ended query chatbot (OpenRouter if configured, otherwise FAQ responder)
+    // Open-ended enquiry chatbot (OpenRouter if configured, otherwise FAQ responder)
     const rawAnswer = await this.queryResponder.answer(text, history);
     const safeAnswer = this.guardrails.sanitizeOutput(rawAnswer);
 
@@ -331,9 +463,17 @@ export class HotelBot {
 
     this.sessions.set(senderNumber, {
       active: true,
+      guestName: resolvedName,
       flow: null,
+      summarySent: false,
       history: history.slice(-10),
       askedLog: askedLog.slice(-15),
+    });
+    this.crm.upsertLead({
+      number: senderNumber,
+      name: resolvedName,
+      lastMessage: text,
+      chatSummary: askedLog.slice(-15),
     });
 
     return {

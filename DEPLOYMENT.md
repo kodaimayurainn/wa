@@ -14,7 +14,7 @@ Ensure you have the following values ready for your hosting environment's **Envi
 | `PICKY_ASSIST_TOKEN` | Your API token from Picky Assist (`Settings -> Developers -> API`) |
 | `PICKY_ASSIST_PUSH_URL` | `https://app.pickyassist.com/api/v2/push` |
 | `PICKY_ASSIST_APPLICATION` | `121` (WhatsApp Official Managed / Business API) or `101` (Cloud API) |
-| `HOTEL_FRONTDESK_NUMBER` | `919442325891` (receives booking inquiries + chat summaries) |
+| `HOTEL_FRONTDESK_NUMBER` | `919442325891,916383744523` (comma-separated admin numbers for enquiries, rates/availability handoffs & 30-min inactivity summaries) |
 | `WEBHOOK_SECRET` | *(Recommended)* A strong random string (e.g., `kmi_wh_9x8y7z`) to protect your webhook URL |
 | `OPENROUTER_API_KEY` | Your OpenRouter API key (`sk-or-v1-...`) |
 | `OPENROUTER_MODEL` | `meta-llama/llama-3.1-8b-instruct` |
@@ -37,11 +37,11 @@ Ensure you have the following values ready for your hosting environment's **Envi
    - *Keep-Awake Bot:* Render automatically sets `RENDER_EXTERNAL_URL`, so the keep-awake bot will automatically ping `https://your-app.onrender.com/health` every 10 minutes and log it in the Render console. You can also explicitly set `KEEP_AWAKE_URL=https://your-app.onrender.com/health`.
 4. Deploy and copy your live HTTPS URL (e.g., `https://kodaimayurainn-whatsapp.onrender.com`).
 5. Verify it is live by visiting:
-   `https://your-domain.com/health`
-   You should see:
-   ```json
-   {"status":"ok","hotel":"KodaiMayuraInn","uptimeSeconds":12}
-   ```
+   - Health check: `https://your-domain.com/health`
+     ```json
+     {"status":"ok","hotel":"KodaiMayuraInn","uptimeSeconds":12}
+     ```
+   - Studio CRM & Raw Console Logs Dashboard: `https://your-domain.com/dashboard` (or `https://your-domain.com/`)
 
 ---
 
@@ -106,10 +106,12 @@ Once your HTTPS server is live:
    `https://your-domain.com/webhook/pickyassist/events?secret=YOUR_WEBHOOK_SECRET`
 2. Click **Save** to receive delivery reports and subscriber events in your server logs.
 
-### Step 3: Verify End-to-End on WhatsApp
-1. Send a random message (without `Hi`) from a test WhatsApp number → **Bot should NOT reply**.
-2. Send `Hi` → **Bot replies with the KodaiMayuraInn Main Menu**.
+### Step 3: Verify End-to-End on WhatsApp & Dashboard
+1. Send a message without an exact `Hi` or `Hello` (e.g. `"Hi mam"`) from a test WhatsApp number → **Bot should NOT reply**.
+2. Send exact `Hi` or `Hello` → **Bot replies with the KodaiMayuraInn Main Menu** and creates a lead in `/dashboard`.
 3. Ask a question (e.g., *"Is parking available?"*) → **Bot answers using OpenRouter / FAQ**.
-4. Reply `2` → **Bot asks for Check-in, Check-out, Adults/Children, and Room Combination in one message**.
-5. Reply with booking details → Guest receives `✅ Thank you! Your booking inquiry for KodaiMayuraInn has been received.` AND `+919442325891` receives the inquiry details + full chat summary.
-6. Send `Bye` → **Bot closes the session** and stops replying to further messages until `Hi` is sent again.
+4. Ask about rates or availability → **Bot replies `"I'll check and get back to you."` (no ending note)**, closes the session immediately (skipping the 30-min timer), and alerts `919442325891` & `916383744523`.
+5. Reply `2` and submit dates/guests/rooms in any format → Guest receives `✅ Thank you! Your booking inquiry for KodaiMayuraInn has been received.` AND both admin numbers receive the inquiry + chat summary.
+6. If a guest stops replying for 30+ minutes (without triggering `Bye` or rates/availability), the session expires and sends the chat summary to both admin numbers.
+7. Send `Bye` → **Bot closes the session** and stops replying until exact `Hi` or `Hello` is sent again.
+8. Open `https://your-domain.com/dashboard` to manage CRM leads/stages/notes, view live raw console logs, and send WhatsApp templates.

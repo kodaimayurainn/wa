@@ -1,13 +1,14 @@
 const DEFAULT_TTL_MS = 30 * 60 * 1000; // 30 minutes
-const CLEANUP_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
+const CLEANUP_INTERVAL_MS = 60 * 1000; // 1 minute
 
 export class SessionStore {
-  constructor(ttlMs = DEFAULT_TTL_MS) {
+  constructor(ttlMs = DEFAULT_TTL_MS, { onExpire = null, cleanupIntervalMs = CLEANUP_INTERVAL_MS } = {}) {
     this.ttlMs = ttlMs;
+    this.onExpire = onExpire;
     this.sessions = new Map();
 
-    // Periodically purge expired sessions so memory stays bounded in production
-    this.cleanupTimer = setInterval(() => this.purgeExpired(), CLEANUP_INTERVAL_MS);
+    // Periodically purge expired sessions and notify on inactivity if configured
+    this.cleanupTimer = setInterval(() => this.purgeExpired(), cleanupIntervalMs);
     this.cleanupTimer.unref?.();
   }
 
@@ -17,6 +18,7 @@ export class SessionStore {
 
     if (Date.now() > entry.expiresAt) {
       this.sessions.delete(key);
+      this.onExpire?.(key, entry.data);
       return null;
     }
 
@@ -40,6 +42,7 @@ export class SessionStore {
     for (const [key, entry] of this.sessions.entries()) {
       if (now > entry.expiresAt) {
         this.sessions.delete(key);
+        this.onExpire?.(key, entry.data);
       }
     }
   }

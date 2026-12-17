@@ -1,18 +1,53 @@
 import 'dotenv/config';
-import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { PickyAssistClient } from './pickyAssistClient.js';
 import { HotelBot, extractIncomingText } from './hotelBot.js';
+import { CrmStore, LEAD_STAGES } from './crmStore.js';
 import { hotelConfig } from './config/hotel.js';
-import { logger } from './logger.js';
+import { logger, getLogs, subscribeLogs } from './logger.js';
 import { startKeepAwake, resolveKeepAwakeUrl } from './keepAwake.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_CRM_PATH = path.resolve(__dirname, '../data/crm.json');
+
+export function parseAdminNumbers(raw) {
+  return String(raw || '')
+    .split(',')
+    .map((num) => num.trim())
+    .filter(Boolean);
+}
 
 export function createApp({
   client = new PickyAssistClient(),
-  bot = new HotelBot(),
+  bot = null,
+  crmStore = null,
   frontDeskNumber = process.env.HOTEL_FRONTDESK_NUMBER,
   webhookSecret = process.env.WEBHOOK_SECRET,
 } = {}) {
+  const adminNumbers = parseAdminNumbers(frontDeskNumber);
+  const activeCrm = crmStore || bot?.crm || new CrmStore({ persistPath: DEFAULT_CRM_PATH });
+
+  function notifyAdmins(message) {
+    if (!message || adminNumbers.length === 0) return Promise.resolve();
+    return Promise.allSettled(
+      adminNumbers.map((adminNum) =>
+        client
+          .sendTextMessage(adminNum, message)
+          .then(() => {
+            logger.info('Admin alert sent', { to: adminNum });
+          })
+          .catch((err) => {
+            logger.error('Admin alert failed', { to: adminNum, error: err.message });
+          })
+      )
+    );
+  }
+
+  const activeBot =
+    bot || new HotelBot({ crmStore: activeCrm, onInactivitySummary: notifyAdmins });
+
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -38,6 +73,60 @@ export function createApp({
     });
   });
 
+  // Dashboard UI routes
+  const dashboardPath = path.join(__dirname, 'public', 'dashboard.html');
+  app.get('/', (_req, res) => res.redirect('/dashboard'));
+  app.get('/dashboard', (_req, res) => res.sendFile(dashboardPath));
+
+  // Dashboard Data APIs (Leads, CRM, Sessions, Raw Logs)
+  app.get('/api/dashboard/overview', (_req, res) => {
+    res.json({
+      hotel: {
+        name: hotelConfig.name,
+        phone: hotelConfig.phone,
+        location: hotelConfig.location,
+        adminNumbers,
+      },
+      uptimeSeconds: Math.floor(process.uptime()),
+      activeSessions: activeBot.sessions.sessions.size,
+      stages: LEAD_STAGES,
+      stats: activeCrm.getStats(),
+      leads: activeCrm.listLeads(),
+    });
+  });
+
+  app.patch('/api/dashboard/leads/:number', (req, res) => {
+    const { number } = req.params;
+    const { stage, notes, name } = req.body || {};
+    const updated = activeCrm.updateLead(number, { stage, notes, name });
+    if (!updated) {
+      return res.status(404).json({ error: 'Lead not found' });
+    }
+    logger.info('CRM lead updated', { number, stage: updated.stage });
+    return res.json({ lead: updated, stats: activeCrm.getStats() });
+  });
+
+  app.get('/api/dashboard/logs', (req, res) => {
+    const limit = Math.min(Number(req.query.limit) || 200, 500);
+    res.json({ logs: getLogs(limit) });
+  });
+
+  app.get('/api/dashboard/logs/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const unsubscribe = subscribeLogs((entry) => {
+      res.write(`data: ${JSON.stringify(entry)}\n\n`);
+    });
+
+    req.on('close', () => {
+      unsubscribe();
+      res.end();
+    });
+  });
+
   /**
    * Global Webhook / Smart Reply Webhook handler
    * Configure in Picky Assist: Settings -> Developers -> Webhook -> Global Webhook
@@ -55,7 +144,7 @@ export function createApp({
     });
 
     try {
-      const { replyText, staffAlert, ignored } = await bot.handleWebhook(payload);
+      const { replyText, staffAlert, ignored } = await activeBot.handleWebhook(payload);
 
       // When ignored (e.g., not started with Hi or already ended with Bye),
       // return empty message-out so Picky Assist does not send a reply.
@@ -73,16 +162,9 @@ export function createApp({
         delay: 0,
       });
 
-      // Notify front desk asynchronously via Push API without delaying the webhook response
-      if (staffAlert && frontDeskNumber) {
-        client
-          .sendTextMessage(frontDeskNumber, staffAlert)
-          .then(() => {
-            logger.info('Front desk alert sent', { to: frontDeskNumber, guest: senderNumber });
-          })
-          .catch((err) => {
-            logger.error('Front desk alert failed', { to: frontDeskNumber, error: err.message });
-          });
+      // Notify admins asynchronously via Push API without delaying the webhook response
+      if (staffAlert && adminNumbers.length > 0) {
+        notifyAdmins(staffAlert);
       }
     } catch (err) {
       logger.error('Webhook processing error', { senderNumber, error: err.message });

@@ -12,7 +12,7 @@ This file lists all current settings across the project so you can review and te
 | `PICKY_ASSIST_TOKEN` | *(Required)* API token from Picky Assist (`Settings -> Developers -> API`) | [pickyAssistClient.js](src/pickyAssistClient.js) |
 | `PICKY_ASSIST_PUSH_URL` | `https://app.pickyassist.com/api/v2/push` | [pickyAssistClient.js](src/pickyAssistClient.js) |
 | `PICKY_ASSIST_APPLICATION` | `101` (`101` = WhatsApp Cloud API, `121` = Business API, `8` = Official) | [pickyAssistClient.js](src/pickyAssistClient.js) |
-| `HOTEL_FRONTDESK_NUMBER` | Front desk WhatsApp number for booking/support alerts (country code + number, no `+` or leading `0`) | [server.js](src/server.js) |
+| `HOTEL_FRONTDESK_NUMBER` | Comma-separated admin WhatsApp numbers (`919442325891,916383744523`) for inquiry, rates/availability, and 30-min inactivity summaries | [server.js](src/server.js) |
 | `WEBHOOK_SECRET` | *(Optional)* Shared secret checked via `?secret=` query param or `x-webhook-secret` header | [server.js](src/server.js) |
 | `OPENROUTER_API_KEY` | *(Optional)* Enables OpenRouter AI query responses; falls back to built-in FAQ if unset | [queryResponder.js](src/queryResponder.js) |
 | `OPENROUTER_MODEL` | `meta-llama/llama-3.1-8b-instruct` | [queryResponder.js](src/queryResponder.js) |
@@ -39,12 +39,14 @@ This file lists all current settings across the project so you can review and te
 
 | Setting | Current Value | Behavior |
 | :--- | :--- | :--- |
-| **Start Trigger** | `Hi` (`/^hi+\b/i`) | Bot **only activates** when a guest sends `Hi` (or `Hii`, `Hi there`). Messages before `Hi` are ignored (`{"message-out": "", "delay": 0}`). |
+| **Start Trigger** | Exact `Hi` or `Hello` (`/^(hi|hello)$/i`) | Bot **only activates** when the entire message is `Hi`/`hi` or `Hello`/`hello` (nothing else; e.g. `"Hi mam"` is ignored). |
 | **End Trigger** | `Bye` / `Goodbye` (`/^(bye+|goodbye)\b/i`) | Sends closing message, clears session, and stops replying until the guest sends `Hi` again. |
-| **Session Timeout (TTL)** | `30` minutes (`30 * 60 * 1000` ms) | Inactive sessions expire automatically after 30 minutes (resets on each message). |
+| **Session Timeout (TTL)** | `30` minutes (`30 * 60 * 1000` ms) | If guest is inactive for 30+ mins, sends chat summary to admins (`919442325891`, `916383744523`) and closes session (except when already ended by rates/availability or `Bye`) |
 | **Menu / Reset Commands** | `menu`, `0`, `hi` | Returns to the main menu during an active session |
-| **Cancel Booking Flow** | `cancel` | Exits the multi-step booking inquiry and returns to the main menu |
-| **Main Menu Options** | `1`–`4` | `1` Rooms & Tariff, `2` Book a Room (single-message inquiry), `3` Check-in & Location, `4` Talk to Front Desk |
+| **Cancel Enquiry Flow** | `cancel` | Exits the single-message enquiry form and returns to the main menu |
+| **Main Menu Options** | `1`–`4` | `1` Rooms & Combinations (no rates), `2` Submit Stay Enquiry (accepts all date/room formats), `3` Check-in & Location, `4` Talk / Call Front Desk |
+| **Calling Rule** | `call`, `calling`, `phone`, `4` | Replies `"Feel free to call us at +91 93857 93701 (8:00 AM – 9:00 PM IST)."` and notifies admins |
+| **Rates & Availability Rule** | Any rates/price/availability query | Does NOT discuss rates or availability; replies `"I'll check and get back to you."` (no ending note), ends session immediately (skips 30-min timer), and sends summary to admins |
 
 ---
 
@@ -57,7 +59,7 @@ This file lists all current settings across the project so you can review and te
 | **Temperature** | `0.3` | Low creativity to stick strictly to hotel facts |
 | **Max Output Tokens** | `300` | Keeps replies concise for WhatsApp |
 | **Conversation Context** | Last `6` turns sent to OpenRouter (up to `10` stored in session) | Maintains short-term context within a `Hi`–`Bye` session |
-| **AI System Rules** | Hotel-only scope | Only answers KodaiMayuraInn questions; never confirms bookings or invents discounts |
+| **AI System Rules** | Enquiry-only scope | Only answers KodaiMayuraInn enquiries; never discusses rates/availability; never confirms bookings; says "Feel free to call..." when asked about calling |
 
 ---
 
